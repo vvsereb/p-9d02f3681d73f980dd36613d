@@ -1,1 +1,62 @@
-<meta name="robots" content="noindex,nofollow,noarchive">
+<!DOCTYPE html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+<meta name="referrer" content="no-referrer">
+<title>404</title>
+<style>
+*{box-sizing:border-box}body{display:grid;place-items:center;min-height:100vh;min-height:100dvh;margin:0;background:#f7f7f5;font:16px system-ui;color:#121210}
+[hidden]{display:none}form{width:min(365px,92vw);position:relative}label{display:flex;align-items:center;gap:10px;background:white;padding:9px 9px 9px 21px;border-radius:40px;box-shadow:0 12px 45px #30205513}
+label:focus-within{outline:2px solid #b8a6ff}input{flex:1;min-width:0;border:0;outline:none;font:inherit;font-size:17px;color:inherit}button{display:grid;place-items:center;width:47px;height:47px;background:#c8f900;border:none;border-radius:50%;cursor:pointer;color:inherit}button:disabled{opacity:.5}svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}output{position:absolute;top:calc(100% + 17px);width:100%;text-align:center;font-size:14px}
+</style></head>
+<body><h1>404</h1>
+<form hidden><label><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></svg><input type="password" placeholder="Пароль" aria-label="Пароль" autocomplete="current-password" required><button aria-label="Открыть"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></label><output aria-live="polite"></output></form>
+<script>
+(()=>{
+const fragment=location.hash.slice(1)
+addEventListener('hashchange',()=>location.reload())
+if(!/^[a-f0-9]{64}$/.test(fragment))return
+document.title='Вход'
+document.querySelector('h1').remove()
+const form=document.querySelector('form'),input=form.querySelector('input'),button=form.querySelector('button'),out=form.querySelector('output')
+document.body.style.background='#e9e4ff'
+form.hidden=false
+input.focus()
+async function read(file){
+ const r=await fetch(file,{cache:'no-store',referrerPolicy:'no-referrer'})
+ if(!r.ok)throw Error()
+ return new Uint8Array(await r.arrayBuffer())
+}
+const enc=new TextEncoder()
+const aes=bytes=>crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
+const open=(data,key)=>crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12)},key,data.slice(12))
+form.onsubmit=async e=>{
+ e.preventDefault()
+ if(button.disabled)return
+ button.disabled=true
+ out.textContent='Проверяем пароль…'
+ let failed=false
+ try{
+ const pw=enc.encode(input.value)
+ input.value=''
+ const a=await read('a')
+ const material=await crypto.subtle.importKey('raw',pw,'PBKDF2',false,['deriveKey'])
+ pw.fill(0)
+ const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:new Uint8Array([...a.slice(0,16),...enc.encode(fragment)]),iterations:800000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt'])
+ let raw
+ try{raw=await open(a.slice(16),key)}catch(err){failed=true;throw err}
+ out.textContent='Открываем каталог…'
+ const bytes=await open(await read('b'),await aes(raw))
+ const html=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+ document.open()
+ document.write(html)
+ document.close()
+ }catch(err){
+ out.textContent=failed?'Неверный пароль или ссылка':'Не удалось загрузить. Попробуйте ещё раз.'
+ button.disabled=false
+ input.focus()
+ }
+}
+})()
+</script></body></html>
