@@ -31,6 +31,93 @@ async function read(file){
 const enc=new TextEncoder()
 const aes=bytes=>crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
 const open=(data,key)=>crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12)},key,data.slice(12))
+async function catalog({tabs,initial}){
+ const frames=[],pending=[]
+ const status=document.createElement('div')
+ status.style='position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:10;border-radius:18px;background:#121210;color:white;padding:12px 18px;font-size:14px;white-space:nowrap'
+ document.body.append(status)
+ let target=initial
+ async function create(i){
+  const tab=tabs[i]
+  const contentKey=await aes(Uint8Array.from(atob(tab.key),c=>c.charCodeAt(0)))
+  const bytes=await open(await read(tab.file),contentKey)
+  const html=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+  const frame=document.createElement('iframe')
+  frame.title=tab.label
+  frame.style='position:fixed;inset:0;width:100%;height:100%;border:0;background:#f7f7f5'
+  frame.hidden=true
+  document.body.append(frame)
+  try{
+   const doc=frame.contentDocument
+   doc.open();doc.write(html);doc.close()
+   const style=doc.createElement('style')
+   style.textContent=`
+    .suppliers{display:flex;align-items:center;gap:8px;padding:0 0 14px}
+    .suppliers>span{font-size:14px;font-weight:500;color:#524868;margin-right:5px}
+    .suppliers button{height:37px;font-size:14px;font-weight:600;border-radius:30px;padding:0 18px;background:#ffffffa6;gap:8px}
+    .suppliers button:hover{background:#fff}
+    .suppliers button[aria-pressed=true]{background:#121210;color:white}
+    .suppliers button[aria-pressed=true]:before{content:'';height:8px;width:8px;border-radius:50%;background:#c8f900}
+    .top{margin-top:24px}
+    .vendor{display:block;color:#65538e;font-size:13px;font-weight:500;letter-spacing:0;margin-bottom:3px}
+    @media(max-width:620px){
+     .suppliers{gap:5px;padding-bottom:10px}
+     .suppliers>span{font-size:12px;margin-right:2px}
+     .suppliers button{font-size:13px;padding:0 6px;height:34px;flex:1;gap:5px;white-space:nowrap}
+     .top{margin-top:16px}
+    }
+    @media(max-width:355px){.suppliers>span{display:none}}
+   `
+   doc.head.append(style)
+   const group=doc.createElement('div')
+   group.className='wrap suppliers'
+   group.setAttribute('role','group')
+   group.setAttribute('aria-label','Поставщик')
+   group.innerHTML='<span>Поставщик</span>'
+   tabs.forEach((t,j)=>{
+    const button=doc.createElement('button')
+    button.textContent=t.label
+    button.setAttribute('aria-pressed',String(j===i))
+    button.onclick=()=>activate(j)
+    group.append(button)
+   })
+   doc.querySelector('header').append(group)
+   for(const id of ['cart','archive','naming']){
+    const heading=doc.querySelector('#'+id+' h2')
+    if(id==='cart')heading.textContent='Мой заказ'
+    const hint=doc.createElement('span')
+    hint.className='vendor'
+    hint.textContent='Поставщик · '+tab.label
+    heading.prepend(hint)
+   }
+   return frame
+  }catch(error){frame.remove();throw error}
+ }
+ async function activate(i){
+  target=i
+  status.hidden=!!frames[i]
+  status.textContent='Открываем '+tabs[i].label+'…'
+  if(!frames[i]){
+   try{
+    pending[i]??=create(i)
+    frames[i]=await pending[i]
+   }catch(err){
+    pending[i]=null
+    if(i!==target)return
+    if(!frames.length){status.remove();throw err}
+    status.textContent='Ошибка загрузки. Нажмите вкладку ещё раз.'
+    return
+   }
+  }
+  if(i!==target)return
+  frames.forEach((f,j)=>f.hidden=j!==i)
+  document.title='Trotty10 · '+tabs[i].label
+  status.hidden=true
+  form.remove()
+ }
+ await activate(initial)
+}
+
 form.onsubmit=async e=>{
  e.preventDefault()
  if(button.disabled)return
@@ -40,18 +127,13 @@ form.onsubmit=async e=>{
  try{
  const pw=enc.encode(input.value)
  input.value=''
- const a=await read('a')
+ const a=await read('access')
  const material=await crypto.subtle.importKey('raw',pw,'PBKDF2',false,['deriveKey'])
  pw.fill(0)
  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:new Uint8Array([...a.slice(0,16),...enc.encode(fragment)]),iterations:800000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt'])
  let raw
  try{raw=await open(a.slice(16),key)}catch(err){failed=true;throw err}
- out.textContent='Открываем каталог…'
- const bytes=await open(await read('b'),await aes(raw))
- const html=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
- document.open()
- document.write(html)
- document.close()
+ await catalog(JSON.parse(new TextDecoder().decode(raw)))
  }catch(err){
  out.textContent=failed?'Неверный пароль или ссылка':'Не удалось загрузить. Попробуйте ещё раз.'
  button.disabled=false
